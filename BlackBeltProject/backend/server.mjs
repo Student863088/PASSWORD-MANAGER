@@ -1,3 +1,4 @@
+// HTTP server, authentication endpoints, vault APIs, admin operations, and static-file hosting.
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createReadStream } from 'node:fs'
@@ -9,6 +10,7 @@ import { checkDatabase, initializeDatabase, readRows, withStoreLock, writeRows }
 
 const scrypt = promisify(scryptCallback)
 const backendDirectory = fileURLToPath(new URL('.', import.meta.url))
+// Logical storage names and server configuration shared throughout the API.
 const usersFile = 'users'
 const vaultFile = 'vault'
 const demoUsersFile = 'demoUsers'
@@ -33,23 +35,28 @@ const mimeTypes = {
 	'.svg': 'image/svg+xml',
 }
 
+// Normalize usernames for consistent validation, uniqueness, and lookup behavior.
 function normalizedUsername(value) {
 	return value.trim().normalize('NFKC').toLowerCase()
 }
 
+// Return only non-secret account fields to browser and admin API clients.
 function publicUser(row) {
 	return { id: row.id, username: row.username, createdAt: Number(row.createdAt) }
 }
 
+// Derive a password hash with scrypt using the account's unique salt.
 async function hashPassphrase(passphrase, salt) {
 	return (await scrypt(passphrase, salt, 64)).toString('hex')
 }
 
+// Send a JSON response with a consistent content type and status.
 function send(response, status, payload) {
 	response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
 	response.end(JSON.stringify(payload))
 }
 
+// Read and validate a bounded JSON request body, reporting malformed input clearly.
 async function readJson(request) {
 	let body = ''
 	for await (const chunk of request) {
@@ -76,6 +83,7 @@ async function readJson(request) {
 	return parsed
 }
 
+// Resolve a bearer token to the currently authenticated user identity.
 function authorizedUser(request, response) {
 	const authorization = request.headers.authorization
 	const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : ''
@@ -87,6 +95,7 @@ function authorizedUser(request, response) {
 	return userId
 }
 
+// Verify that a request belongs to an active in-memory admin session.
 function authorizedAdmin(request, response) {
 	const authorization = request.headers.authorization
 	const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : ''
@@ -97,16 +106,19 @@ function authorizedAdmin(request, response) {
 	return true
 }
 
+// Compare passwords in a length-checked, timing-safe operation.
 function passwordsMatch(actual, expected) {
 	const actualBuffer = Buffer.from(actual)
 	const expectedBuffer = Buffer.from(expected)
 	return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer)
 }
 
+// Restrict usernames to the supported character set and length.
 function isValidUsername(username) {
 	return /^[a-z0-9._-]{3,32}$/.test(username)
 }
 
+// Enforce vault limits and normalize incoming entry fields before persistence.
 function cleanVaultItems(items) {
 	if (!Array.isArray(items) || items.length > 5000) {
 		const error = new Error('Vault data must be a list of up to 5,000 entries.')
@@ -134,6 +146,7 @@ function cleanVaultItems(items) {
 	})
 }
 
+// Serve built frontend assets while blocking path traversal and supporting SPA fallback.
 async function serveStatic(request, response, requestPath) {
 	const distDirectory = resolve(backendDirectory, '..', 'frontend', 'dist')
 	const requestedPath = requestPath === '/' ? 'index.html' : decodeURIComponent(requestPath.slice(1))
@@ -146,6 +159,7 @@ async function serveStatic(request, response, requestPath) {
 
 	try {
 		if (!(await stat(file)).isFile()) throw Object.assign(new Error('Not found'), { code: 'ENOENT' })
+	// Central error handling logs failures and returns a safe JSON response.
 	} catch (error) {
 		if (error.code !== 'ENOENT') throw error
 		if (extname(requestedPath)) {
@@ -165,12 +179,14 @@ const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
 		const path = url.pathname
 
+		// Health checks confirm that all storage files are reachable.
 		if (request.method === 'GET' && path === '/api/health') {
 			await checkDatabase()
 			send(response, 200, { ok: true })
 			return
 		}
 
+		// Admin login requires a server-configured password and creates a bearer session.
 		if (request.method === 'POST' && path === '/api/admin/login') {
 			if (!adminPassword) {
 				send(response, 503, { error: 'Admin access is disabled. Set Admin_Pass on the server.' })
@@ -187,6 +203,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
+		// Account-management routes are isolated behind the separate admin session guard.
 		if (path === '/api/admin/session' || path === '/api/admin/accounts' || path.startsWith('/api/admin/accounts/')) {
 			if (!authorizedAdmin(request, response)) return
 
@@ -314,6 +331,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
+		// Public registration and login endpoints create or authenticate a normal user session.
 		if (request.method === 'POST' && (path === '/api/register' || path === '/api/login')) {
 			const body = await readJson(request)
 			const username = normalizedUsername(String(body.username ?? ''))
@@ -363,6 +381,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
+		// Demo login creates a limited session backed by the dedicated demo account.
 		if (request.method === 'POST' && path === '/api/demo') {
 			const demoUsers = await readRows(demoUsersFile, demoUserHeaders)
 			if (!demoUsers.some((user) => user.id === 'demo')) {
@@ -375,6 +394,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
+		// Protected routes require a normal or demo bearer token for all vault operations.
 		if (path.startsWith('/api/')) {
 			const userId = authorizedUser(request, response)
 			if (!userId) return
@@ -492,10 +512,12 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
+		// Non-API GET requests fall through to the built React application and assets.
 		if (request.method === 'GET') {
 			await serveStatic(request, response, path)
 			return
 		}
+		// Return a method error for unmatched API and non-GET fallback requests.
 		send(response, 405, { error: 'Method not allowed.' })
 	} catch (error) {
 		console.error('Request failed:', error)
@@ -507,6 +529,7 @@ const server = createServer(async (request, response) => {
 	}
 })
 
+// Initialize storage before opening the HTTP listener so routes have valid backing files.
 await initializeDatabase()
 server.listen(port, () => {
 	console.log(`Password Manager API listening on http://localhost:${port}`)

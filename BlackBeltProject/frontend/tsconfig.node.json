@@ -1,3 +1,4 @@
+// Node-side TypeScript settings used to type-check the Vite configuration.
 {
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",

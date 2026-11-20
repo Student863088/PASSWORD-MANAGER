@@ -1,3 +1,4 @@
+// Project configuration that references separate browser and Vite TypeScript builds.
 {
   "files": [],
   "references": [

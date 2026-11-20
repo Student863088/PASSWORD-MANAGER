@@ -1,3 +1,4 @@
+-- PostgreSQL tables for registered users and vault entries owned by each user.
 CREATE TABLE IF NOT EXISTS users (
 	id TEXT PRIMARY KEY,
 	username TEXT UNIQUE,

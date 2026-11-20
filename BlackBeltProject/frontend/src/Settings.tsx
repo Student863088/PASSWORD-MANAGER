@@ -1,9 +1,11 @@
+// Account settings for profile pictures, sign-in updates, and permanent account deletion.
 import { useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { FormEvent } from 'react'
 import { deleteAccount, saveProfilePicture, updateAccount } from './user'
 import './App.css'
 
+// Props bind this view to the active account and a profile-picture callback.
 type SettingsProps = {
 	username: string
 	isDemo: boolean
@@ -11,23 +13,29 @@ type SettingsProps = {
 	onProfilePictureChange: (image: string | null) => void
 }
 
+// The settings component manages profile, sign-in, and account deletion interactions.
 function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: SettingsProps) {
+	// Sign-in update state stores the confirmation passphrase and proposed account details.
 	const [currentPassphrase, setCurrentPassphrase] = useState('')
 	const [newUsername, setNewUsername] = useState(username)
 	const [newPassphrase, setNewPassphrase] = useState('')
 	const [message, setMessage] = useState('')
 	const [isError, setIsError] = useState(false)
 	const [isSaving, setIsSaving] = useState(false)
+	// Profile-picture state separates an uncommitted preview from persisted image feedback.
 	const [pictureMessage, setPictureMessage] = useState('')
 	const [isPictureError, setIsPictureError] = useState(false)
 	const [pendingProfilePicture, setPendingProfilePicture] = useState<string | null>(null)
+	// Deletion state requires a passphrase and tracks progress and server feedback.
 	const [deletePassphrase, setDeletePassphrase] = useState('')
 	const [isDeleting, setIsDeleting] = useState(false)
 	const [deleteMessage, setDeleteMessage] = useState('')
 	const [isDeleteError, setIsDeleteError] = useState(false)
 
+	// Validate the selected image and convert it to a preview data URL.
 	function handleProfilePictureChange(event: ChangeEvent<HTMLInputElement>) {
 		const file = event.target.files?.[0]
+		// Resetting the native input lets users choose the same file again later.
 		event.target.value = ''
 		if (!file) return
 		if (!file.type.startsWith('image/')) {
@@ -41,6 +49,7 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 			return
 		}
 
+		// Browser file reading keeps the image preview entirely in the client.
 		const reader = new FileReader()
 		reader.onload = () => {
 			if (typeof reader.result !== 'string') return
@@ -55,6 +64,7 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 		reader.readAsDataURL(file)
 	}
 
+	// Persist the previewed image through local browser storage.
 	function savePendingProfilePicture() {
 		if (!pendingProfilePicture) return
 		try {
@@ -69,6 +79,7 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 		}
 	}
 
+	// Remove the saved picture and clear any preview still awaiting confirmation.
 	function removeProfilePicture() {
 		try {
 			saveProfilePicture(username, null)
@@ -82,9 +93,11 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 		}
 	}
 
+	// Submit account updates, reload on success, and keep the form available on failure.
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		setMessage('')
+		// Avoid an API call when neither username nor passphrase was changed.
 		if (newUsername.trim().toLowerCase() === username.toLowerCase() && !newPassphrase) {
 			setMessage('No sign-in details changed.')
 			setIsError(false)
@@ -104,6 +117,7 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 		}
 	}
 
+	// Require explicit confirmation before permanently deleting the account and vault.
 	async function handleDeleteAccount() {
 		if (!window.confirm('Permanently delete your account and all of its saved vault entries? This cannot be undone.')) return
 		setIsDeleting(true)

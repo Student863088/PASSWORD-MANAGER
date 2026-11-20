@@ -1,3 +1,4 @@
+// Vite configuration for React fast refresh and local API proxying.
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 

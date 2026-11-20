@@ -1,3 +1,4 @@
+// Main vault screen containing search, filtering, item management, navigation, and account controls.
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { getUserPasswords, saveUserPasswords } from './Database'
@@ -9,6 +10,7 @@ import './App.css'
 
 type AppProps = { username: string; userId: string }
 
+// Generate a cryptographically random 20-character password from an allowed character set.
 function generateRandomPassword(): string {
   const characters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_=+[]{};:,.?'
   const passwordLength = 20
@@ -27,6 +29,7 @@ function generateRandomPassword(): string {
   return password.join('')
 }
 
+// Format an entry timestamp as a relative calendar label for the detail panel.
 function daysAgo(timestamp: number | undefined): string {
   if (timestamp === undefined) return 'Date unavailable'
   const days = Math.max(0, Math.floor((Date.now() - timestamp) / 86_400_000))
@@ -34,8 +37,10 @@ function daysAgo(timestamp: number | undefined): string {
   return `${days} day${days === 1 ? '' : 's'} ago`
 }
 
+// The main application component owns vault items, navigation, filtering, and dialogs.
 function App({ username, userId }: AppProps) {
   const displayName = username.charAt(0).toUpperCase() + username.slice(1)
+  // Initialize profile, vault, selection, and interface state for this browser session.
   const [profilePicture, setProfilePicture] = useState(() => getProfilePicture(username))
   const [items, setItems] = useState<VaultItem[]>([])
   const [itemsLoaded, setItemsLoaded] = useState(false)
@@ -54,6 +59,7 @@ function App({ username, userId }: AppProps) {
   const [activePage, setActivePage] = useState<'vault' | 'settings' | 'admin'>('vault')
   const [draft, setDraft] = useState({ name: '', username: '', password: '', url: '', category: 'Personal', notes: '' })
 
+  // Load the server vault once, with cancellation protection during component teardown.
   useEffect(() => {
     let cancelled = false
     getUserPasswords().then((storedItems) => {
@@ -67,6 +73,7 @@ function App({ username, userId }: AppProps) {
     return () => { cancelled = true }
   }, [])
 
+  // Debounce vault saves so rapid edits do not send an API request for every state change.
   useEffect(() => {
     if (!itemsLoaded) return
     let cancelled = false
@@ -84,18 +91,21 @@ function App({ username, userId }: AppProps) {
   }, [items, itemsLoaded])
 
   const categories = ['All items', ...Array.from(new Set(items.map((item) => item.category)))]
+  // Derive visible entries from search text and the selected category.
   const visibleItems = useMemo(() => items.filter((item) => {
     const matchesQuery = `${item.name} ${item.username} ${item.url}`.toLowerCase().includes(query.toLowerCase())
     return matchesQuery && (category === 'All items' || item.category === category)
   }), [items, query, category])
   const selected = items.find((item) => item.id === selectedId) ?? visibleItems[0]
 
+  // Copy a detail value and briefly replace the matching button label with "Copied".
   function copyValue(value: string, label: string) {
     navigator.clipboard?.writeText(value)
     setCopied(label)
     window.setTimeout(() => setCopied(''), 1400)
   }
 
+  // Produce and display a cryptographically secure password or an error message.
   function generatePassword() {
     try {
       setGeneratedPassword(generateRandomPassword())
@@ -105,6 +115,7 @@ function App({ username, userId }: AppProps) {
     }
   }
 
+  // Copy the generated password and report clipboard success or permission failure.
   async function copyGeneratedPassword() {
     try {
       await navigator.clipboard.writeText(generatedPassword)
@@ -114,6 +125,7 @@ function App({ username, userId }: AppProps) {
     }
   }
 
+  // Submit the item dialog as either an update or a newly inserted vault entry.
   function addItem(event: FormEvent) {
     event.preventDefault()
     if (editingId !== null) {
@@ -130,29 +142,34 @@ function App({ username, userId }: AppProps) {
     setIsAdding(false)
   }
 
+  // Copy an existing entry into the controlled draft and open edit mode.
   function editItem(item: VaultItem) {
     setDraft({ name: item.name, username: item.username, password: item.password, url: item.url, category: item.category, notes: item.notes ?? '' })
     setEditingId(item.id)
     setIsAdding(true)
   }
 
+  // Reset the draft and open the modal for a new vault entry.
   function openNewItemModal() {
     setEditingId(null)
     setDraft({ name: '', username: '', password: '', url: '', category: 'Personal', notes: '' })
     setIsAdding(true)
   }
 
+  // Close the item dialog and cancel any active edit state.
   function closeItemModal() {
     setIsAdding(false)
     setEditingId(null)
   }
 
+  // Remove the selected entry and choose a remaining item as the next selection.
   function deleteSelected() {
     if (!selected) return
     setItems((current) => current.filter((item) => item.id !== selected.id))
     setSelectedId(items.find((item) => item.id !== selected.id)?.id ?? 0)
   }
 
+  // Clear browser session state and reload into the login screen.
   function signOut() {
     clearCurrentUser()
     window.location.reload()

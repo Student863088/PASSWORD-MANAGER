@@ -1,3 +1,4 @@
+// Lint configuration for React, TypeScript, and Oxlint hook/export rules.
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "typescript", "oxc"],

@@ -1,3 +1,4 @@
+<!-- Frontend template notes for React, Vite, and the project's Oxlint setup. -->
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.

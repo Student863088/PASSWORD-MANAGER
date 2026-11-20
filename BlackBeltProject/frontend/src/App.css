@@ -165,3 +165,4 @@ button { cursor: pointer; }
   }
   .sidebar nav .nav-item b { display: none; }
 }
+/* Shared layout, navigation, vault, modal, settings, and responsive styles for the application. */

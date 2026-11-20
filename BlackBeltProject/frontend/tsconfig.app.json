@@ -1,3 +1,4 @@
+// Browser application TypeScript settings for strict bundler-mode React compilation.
 {
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
