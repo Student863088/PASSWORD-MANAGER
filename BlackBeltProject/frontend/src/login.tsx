@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 // Account actions are imported from the user module to keep authentication logic separate from the UI.
 import { createAccount, startDemoSession, verifyAccount } from './user'
+import { checkPwnedPassword } from './api'
 import './login.css'
 
 // Define the callback the parent provides after a successful sign-in or demo session.
@@ -20,6 +21,7 @@ function Login({ onUnlock }: LoginProps) {
 	const [passphrase, setPassphrase] = useState('')
 	const [showPassphrase, setShowPassphrase] = useState(false)
 	const [error, setError] = useState('')
+	const [isCheckingPassphrase, setIsCheckingPassphrase] = useState(false)
 
 	// Create or verify an account, then notify the parent to open the vault.
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -28,6 +30,19 @@ function Login({ onUnlock }: LoginProps) {
 		setError('')
 		try {
 			if (isSigningUp) {
+				setIsCheckingPassphrase(true)
+				try {
+					const breach = await checkPwnedPassword(passphrase)
+					if (breach.pwned) {
+						setError(`This passphrase has appeared in ${breach.count.toLocaleString()} known breach${breach.count === 1 ? '' : 's'}. Choose a different passphrase.`)
+						setIsCheckingPassphrase(false)
+						return
+					}
+				} catch {
+					// Breach-service failure does not prevent account creation; preserve the existing sign-up flow.
+				} finally {
+					setIsCheckingPassphrase(false)
+				}
 				await createAccount(username, passphrase)
 			} else if (!await verifyAccount(username, passphrase)) {
 				// Verification failed, so keep the user on the login form and show a specific error.
@@ -78,7 +93,7 @@ function Login({ onUnlock }: LoginProps) {
 					</div>
 					{/* Render API or validation feedback only when an error has been recorded. */}
 					{error && <p className="login-error" role="alert">{error}</p>}
-					<button className="unlock-button" type="submit">{isSigningUp ? 'Create vault' : 'Unlock vault'} <span>→</span></button>
+					<button className="unlock-button" type="submit" disabled={isCheckingPassphrase}>{isCheckingPassphrase ? 'Checking passphrase...' : <>{isSigningUp ? 'Create vault' : 'Unlock vault'} <span>→</span></>}</button>
 				</form>
 				{/* Toggle between account creation and existing-account sign-in. */}
 				<button className="demo-button" type="button" onClick={() => { setError(''); setIsSigningUp(!isSigningUp) }}>{isSigningUp ? 'Already have a vault? Sign in' : 'Need an account? Sign up'}</button>

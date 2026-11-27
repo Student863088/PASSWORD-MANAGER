@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { FormEvent } from 'react'
 import { deleteAccount, saveProfilePicture, updateAccount } from './user'
+import { checkPwnedPassword } from './api'
 import './App.css'
 
 // Props bind this view to the active account and a profile-picture callback.
@@ -105,6 +106,20 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 		}
 		setIsSaving(true)
 		try {
+			if (newPassphrase) {
+				setMessage('Checking the new passphrase...')
+				try {
+					const breach = await checkPwnedPassword(newPassphrase)
+					if (breach.pwned) {
+						setIsError(true)
+						setMessage(`This passphrase has appeared in ${breach.count.toLocaleString()} known breach${breach.count === 1 ? '' : 's'}. Choose a different passphrase.`)
+						setIsSaving(false)
+						return
+					}
+				} catch {
+					// An unavailable breach service does not prevent the user from changing their passphrase.
+				}
+			}
 			await updateAccount(username, currentPassphrase, {
 				username: newUsername,
 				passphrase: newPassphrase || undefined,

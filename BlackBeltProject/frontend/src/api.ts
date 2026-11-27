@@ -28,3 +28,14 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 	}
 	return result as T
 }
+
+// Check a password through Pwned Passwords without sending plaintext or the complete SHA-1 hash.
+export async function checkPwnedPassword(password: string): Promise<{ pwned: boolean; count: number }> {
+	if (!password) return { pwned: false, count: 0 }
+	const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(password))
+	const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
+	return apiRequest<{ pwned: boolean; count: number }>('/pwned-password', {
+		method: 'POST',
+		body: JSON.stringify({ prefix: hash.slice(0, 5), suffix: hash.slice(5) }),
+	})
+}

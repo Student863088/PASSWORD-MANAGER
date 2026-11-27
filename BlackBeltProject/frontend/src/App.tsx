@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { getUserPasswords, saveUserPasswords } from './Database'
 import type { VaultItem } from './Database'
 import { clearCurrentUser, getProfilePicture } from './user'
+import { checkPwnedPassword } from './api'
 import Settings from './Settings.tsx'
 import Admin from './Admin.tsx'
 import './App.css'
@@ -55,6 +56,8 @@ function App({ username, userId }: AppProps) {
   const [copied, setCopied] = useState('')
   const [generatedPassword, setGeneratedPassword] = useState('')
   const [generatorMessage, setGeneratorMessage] = useState('')
+  const [breachMessage, setBreachMessage] = useState('')
+  const [isCheckingPassword, setIsCheckingPassword] = useState(false)
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
   const [activePage, setActivePage] = useState<'vault' | 'settings' | 'admin'>('vault')
   const [draft, setDraft] = useState({ name: '', username: '', password: '', url: '', category: 'Personal', notes: '' })
@@ -90,6 +93,11 @@ function App({ username, userId }: AppProps) {
     }
   }, [items, itemsLoaded])
 
+  // Reset breach feedback whenever the selected vault entry changes.
+  useEffect(() => {
+    setBreachMessage('')
+  }, [selectedId])
+
   const categories = ['All items', ...Array.from(new Set(items.map((item) => item.category)))]
   // Derive visible entries from search text and the selected category.
   const visibleItems = useMemo(() => items.filter((item) => {
@@ -103,6 +111,23 @@ function App({ username, userId }: AppProps) {
     navigator.clipboard?.writeText(value)
     setCopied(label)
     window.setTimeout(() => setCopied(''), 1400)
+  }
+
+  // Check the selected saved password on demand and show only a breach count, never the password hash.
+  async function checkSelectedPassword() {
+    if (!selected?.password) return
+    setIsCheckingPassword(true)
+    setBreachMessage('Checking this password...')
+    try {
+      const breach = await checkPwnedPassword(selected.password)
+      setBreachMessage(breach.pwned
+        ? `This password has appeared in ${breach.count.toLocaleString()} known breach${breach.count === 1 ? '' : 's'}. Consider changing it.`
+        : 'No known breach was found for this password.')
+    } catch {
+      setBreachMessage('The breach-check service is temporarily unavailable.')
+    } finally {
+      setIsCheckingPassword(false)
+    }
   }
 
   // Produce and display a cryptographically secure password or an error message.
@@ -126,8 +151,22 @@ function App({ username, userId }: AppProps) {
   }
 
   // Submit the item dialog as either an update or a newly inserted vault entry.
-  function addItem(event: FormEvent) {
+  async function addItem(event: FormEvent) {
     event.preventDefault()
+    setIsCheckingPassword(true)
+    setBreachMessage('Checking this password...')
+    try {
+      const breach = await checkPwnedPassword(draft.password)
+      if (breach.pwned) {
+        setBreachMessage(`This password has appeared in ${breach.count.toLocaleString()} known breach${breach.count === 1 ? '' : 's'}. Choose a different password.`)
+        setIsCheckingPassword(false)
+        return
+      }
+    } catch {
+      // An unavailable breach service does not prevent saving a vault entry.
+    } finally {
+      setIsCheckingPassword(false)
+    }
     if (editingId !== null) {
       setItems((current) => current.map((item) => item.id === editingId ? { ...item, ...draft, lastEditedAt: Date.now() } : item))
       setSelectedId(editingId)
@@ -145,6 +184,7 @@ function App({ username, userId }: AppProps) {
   // Copy an existing entry into the controlled draft and open edit mode.
   function editItem(item: VaultItem) {
     setDraft({ name: item.name, username: item.username, password: item.password, url: item.url, category: item.category, notes: item.notes ?? '' })
+    setBreachMessage('')
     setEditingId(item.id)
     setIsAdding(true)
   }
@@ -152,12 +192,14 @@ function App({ username, userId }: AppProps) {
   // Reset the draft and open the modal for a new vault entry.
   function openNewItemModal() {
     setEditingId(null)
+    setBreachMessage('')
     setDraft({ name: '', username: '', password: '', url: '', category: 'Personal', notes: '' })
     setIsAdding(true)
   }
 
   // Close the item dialog and cancel any active edit state.
   function closeItemModal() {
+    setBreachMessage('')
     setIsAdding(false)
     setEditingId(null)
   }
@@ -206,11 +248,11 @@ function App({ username, userId }: AppProps) {
           {!itemsLoaded && !storageError && <p role="status">Loading your shared vault...</p>}
           <div className="vault-layout">
             <div className="item-list">{visibleItems.map((item) => <button className={`vault-item ${selected?.id === item.id ? 'selected' : ''}`} key={item.id} onClick={() => { setSelectedId(item.id); setShowPassword(false) }}><span className="site-icon" style={{ background: item.color }}>{item.name.charAt(0)}</span><span className="item-copy"><strong>{item.name}</strong><small>{item.username}</small></span></button>)}{visibleItems.length === 0 && <div className="empty">No items match your search.</div>}</div>
-            {selected && <article className="detail-panel"><div className="detail-head"><div className="detail-title"><span className="site-icon large" style={{ background: selected.color }}>{selected.name.charAt(0)}</span><div><h2>{selected.name}</h2><a href={`https://${selected.url}`} target="_blank">{selected.url} ↗</a></div></div><div><button className="icon-button" aria-label="Edit saved item" title="Edit saved item" onClick={() => editItem(selected)}>•••</button></div></div><div className="detail-fields"><div className="field"><label>USERNAME <button onClick={() => copyValue(selected.username, 'username')}>{copied === 'username' ? 'Copied' : 'Copy'}</button></label><p>{selected.username}</p></div><div className="field"><label>PASSWORD <button onClick={() => copyValue(selected.password, 'password')}>{copied === 'password' ? 'Copied' : 'Copy'}</button></label><p className="password"><span>{showPassword ? selected.password : '••••••••••••'}</span><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button></p></div><div className="field"><label>NOTES</label><p className="notes">{selected.notes?.trim() || 'No notes added'}</p></div></div><div className="detail-footer"><div className="item-dates"><small>Created {daysAgo(selected.createdAt)}</small><small>Last edited {selected.lastEditedAt === null ? 'not yet' : selected.lastEditedAt === undefined ? 'not recorded' : daysAgo(selected.lastEditedAt)}</small></div><button className="delete" onClick={deleteSelected}>Delete item</button></div></article>}
+            {selected && <article className="detail-panel"><div className="detail-head"><div className="detail-title"><span className="site-icon large" style={{ background: selected.color }}>{selected.name.charAt(0)}</span><div><h2>{selected.name}</h2><a href={`https://${selected.url}`} target="_blank">{selected.url} ↗</a></div></div><div><button className="icon-button" aria-label="Edit saved item" title="Edit saved item" onClick={() => editItem(selected)}>•••</button></div></div><div className="detail-fields"><div className="field"><label>USERNAME <button onClick={() => copyValue(selected.username, 'username')}>{copied === 'username' ? 'Copied' : 'Copy'}</button></label><p>{selected.username}</p></div><div className="field"><label>PASSWORD <span><button onClick={checkSelectedPassword} disabled={isCheckingPassword}>{isCheckingPassword ? 'Checking...' : 'Check breach'}</button><button onClick={() => copyValue(selected.password, 'password')}>{copied === 'password' ? 'Copied' : 'Copy'}</button></span></label><p className="password"><span>{showPassword ? selected.password : '••••••••••••'}</span><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button></p>{breachMessage && <p className="settings-message" role="status">{breachMessage}</p>}</div><div className="field"><label>NOTES</label><p className="notes">{selected.notes?.trim() || 'No notes added'}</p></div></div><div className="detail-footer"><div className="item-dates"><small>Created {daysAgo(selected.createdAt)}</small><small>Last edited {selected.lastEditedAt === null ? 'not yet' : selected.lastEditedAt === undefined ? 'not recorded' : daysAgo(selected.lastEditedAt)}</small></div><button className="delete" onClick={deleteSelected}>Delete item</button></div></article>}
           </div>
         </div>}
       </section>
-      {isAdding && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeItemModal()}><form className="modal" onSubmit={addItem}><div className="modal-head"><div><p className="eyebrow">{editingId === null ? 'NEW ENTRY' : 'EDIT ENTRY'}</p><h2>{editingId === null ? 'Add to your vault' : 'Edit saved item'}</h2></div><button type="button" className="close" onClick={closeItemModal}>×</button></div>{(['name', 'username', 'password', 'url'] as const).map((field) => <label className="form-field" key={field}>{field === 'name' ? 'Name' : field === 'username' ? 'Username' : field === 'password' ? 'Password' : 'Website'}<input required={field !== 'url'} type={field === 'password' ? 'password' : 'text'} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} placeholder={field === 'name' ? 'e.g. Linear' : field === 'username' ? 'you@example.com' : field === 'password' ? 'Enter a strong password' : 'linear.app'} /></label>)}<label className="form-field">Notes<textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any useful details" rows={3} /></label><label className="form-field">Category<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}><option>Personal</option><option>Work</option><option>Development</option><option>Finance</option></select></label><button className="primary full" type="submit">{editingId === null ? 'Save item' : 'Update item'}</button></form></div>}
+      {isAdding && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeItemModal()}><form className="modal" onSubmit={addItem}><div className="modal-head"><div><p className="eyebrow">{editingId === null ? 'NEW ENTRY' : 'EDIT ENTRY'}</p><h2>{editingId === null ? 'Add to your vault' : 'Edit saved item'}</h2></div><button type="button" className="close" onClick={closeItemModal}>×</button></div>{(['name', 'username', 'password', 'url'] as const).map((field) => <label className="form-field" key={field}>{field === 'name' ? 'Name' : field === 'username' ? 'Username' : field === 'password' ? 'Password' : 'Website'}<input required={field !== 'url'} type={field === 'password' ? 'password' : 'text'} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} placeholder={field === 'name' ? 'e.g. Linear' : field === 'username' ? 'you@example.com' : field === 'password' ? 'Enter a strong password' : 'linear.app'} /></label>)}<label className="form-field">Notes<textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any useful details" rows={3} /></label><label className="form-field">Category<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}><option>Personal</option><option>Work</option><option>Development</option><option>Finance</option></select></label>{breachMessage && <p className="settings-message" role="status">{breachMessage}</p>}<button className="primary full" type="submit" disabled={isCheckingPassword}>{isCheckingPassword ? 'Checking password...' : editingId === null ? 'Save item' : 'Update item'}</button></form></div>}
     </main>
   )
 }

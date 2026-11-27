@@ -19,6 +19,10 @@ const port = Number(process.env.PORT ?? 3001)
 const adminPassword = process.env.Admin_Pass
 const sessions = new Map()
 const adminSessions = new Set()
+// Cache Pwned Passwords range responses briefly to reduce repeated external API requests.
+const pwnedRangeCache = new Map()
+const PWNED_RANGE_CACHE_LIMIT = 500
+const PWNED_RANGE_CACHE_MAX_AGE_MS = 15 * 60 * 1000
 const userHeaders = ['id', 'username', 'createdAt', 'salt', 'passwordHash']
 const demoUserHeaders = ['id', 'username', 'createdAt']
 const vaultHeaders = [
@@ -113,6 +117,50 @@ function passwordsMatch(actual, expected) {
 	return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer)
 }
 
+// Query Pwned Passwords using the five-character hash prefix; only the suffix is compared locally in this route.
+async function checkPwnedHashPrefix(prefix, suffix) {
+	if (!/^[A-F0-9]{5}$/.test(prefix) || !/^[A-F0-9]{35}$/.test(suffix)) {
+		const error = new Error('A valid SHA-1 hash prefix and suffix are required.')
+		error.status = 400
+		throw error
+	}
+
+	const now = Date.now()
+	let rangeText
+	const cached = pwnedRangeCache.get(prefix)
+	if (cached && now - cached.createdAt < PWNED_RANGE_CACHE_MAX_AGE_MS) {
+		rangeText = cached.text
+	} else {
+		const upstream = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
+			headers: {
+				'Accept': 'text/plain',
+				'Add-Padding': 'true',
+				'User-Agent': 'Syncript-Password-Manager',
+			},
+		})
+		if (!upstream.ok) {
+			const error = new Error('The breach-check service is temporarily unavailable.')
+			error.status = 503
+			throw error
+		}
+		rangeText = await upstream.text()
+		pwnedRangeCache.set(prefix, { text: rangeText, createdAt: now })
+		if (pwnedRangeCache.size > PWNED_RANGE_CACHE_LIMIT) {
+			pwnedRangeCache.delete(pwnedRangeCache.keys().next().value)
+		}
+	}
+
+	let count = 0
+	for (const line of rangeText.split(/\r?\n/)) {
+		const [hashSuffix, rawCount] = line.split(':')
+		if (hashSuffix?.toUpperCase() === suffix) {
+			count = Number(rawCount)
+			break
+		}
+	}
+	return { pwned: count > 0, count }
+}
+
 // Restrict usernames to the supported character set and length.
 function isValidUsername(username) {
 	return /^[a-z0-9._-]{3,32}$/.test(username)
@@ -183,6 +231,17 @@ const server = createServer(async (request, response) => {
 		if (request.method === 'GET' && path === '/api/health') {
 			await checkDatabase()
 			send(response, 200, { ok: true })
+			return
+		}
+
+		// Pwned Passwords lookup accepts only SHA-1 halves, keeping plaintext passwords in the browser.
+		if (request.method === 'POST' && path === '/api/pwned-password') {
+			const body = await readJson(request)
+			const result = await checkPwnedHashPrefix(
+				String(body.prefix ?? '').toUpperCase(),
+				String(body.suffix ?? '').toUpperCase(),
+			)
+			send(response, 200, result)
 			return
 		}
 
