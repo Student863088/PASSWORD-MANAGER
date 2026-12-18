@@ -1,4 +1,4 @@
-// Shared storage helpers for CSV-backed data, atomic writes, locking, and demo-data initialization.
+// This file reads and writes the app's CSV "database" and keeps those operations safe.
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const backendDirectory = fileURLToPath(new URL('.', import.meta.url))
 const dataDirectory = resolve(process.env.DATA_DIR ?? join(backendDirectory, 'data'))
-// Map logical store names to their CSV files so all reads and writes share one location.
+// These names map easy-to-use store names to the actual CSV files.
 const stores = {
 	users: 'users.csv',
 	vault: 'vault.csv',
@@ -16,27 +16,27 @@ const stores = {
 
 let writeQueue = Promise.resolve()
 
-// Serialize storage operations so concurrent API requests cannot race each other's writes.
+// One write at a time stops two API requests from overwriting each other's changes.
 export function withStoreLock(operation) {
 	const result = writeQueue.then(operation, operation)
 	writeQueue = result.then(() => undefined, () => undefined)
 	return result
 }
 
-// Quote CSV fields that contain separators, quotes, or line breaks.
+// Put quotes around CSV values when commas, quotes, or new lines are inside them.
 function encodeCsvValue(value) {
 	const text = value == null ? '' : String(value)
 	return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-// Serialize records using the configured header order and CSV escaping.
+// Turn an array of records into CSV text using the headers and escaping rules.
 function encodeCsv(rows, headers) {
 	return `${headers.join(',')}\r\n${rows.map((row) =>
 		headers.map((header) => encodeCsvValue(row[header])).join(','),
 	).join('\r\n')}${rows.length ? '\r\n' : ''}`
 }
 
-// Parse CSV text, including escaped quotes and Windows line endings.
+// Read CSV text back into objects, including quoted commas and Windows line endings.
 function decodeCsv(text) {
 	const records = []
 	let record = []
@@ -83,14 +83,14 @@ function decodeCsv(text) {
 	))
 }
 
-// Resolve a logical store name to its physical CSV path.
+// Find the real CSV path for a logical store name like "users" or "vault".
 function storePath(store) {
 	const filename = stores[store]
 	if (!filename) throw new Error(`Unknown CSV store: ${store}`)
 	return join(dataDirectory, filename)
 }
 
-// Write to a unique temporary file and rename it so readers never see partial content.
+// Write to a new temporary file, then rename it so readers do not see half-written data.
 async function writeFileAtomically(file, content) {
 	const temporaryFile = `${file}.${randomUUID()}.tmp`
 	try {
@@ -102,7 +102,7 @@ async function writeFileAtomically(file, content) {
 	}
 }
 
-// Read records or create an empty header-only store when the file does not exist.
+// Read a CSV store; if it does not exist yet, make an empty one with headers.
 export async function readRows(store, headers) {
 	const file = storePath(store)
 	try {
@@ -114,19 +114,19 @@ export async function readRows(store, headers) {
 	}
 }
 
-// Serialize and atomically persist an entire logical CSV store.
+// Save a whole logical store as CSV in one atomic file replacement.
 export async function writeRows(store, rows, headers) {
 	await writeFileAtomically(storePath(store), encodeCsv(rows, headers))
 }
 
-// Verify that each configured CSV file is available for health checks.
+// Health checks use this to confirm every expected CSV file can be reached.
 export async function checkDatabase() {
 	for (const filename of Object.values(stores)) {
 		await stat(join(dataDirectory, filename))
 	}
 }
 
-// Ensure required files exist and migrate demo vault rows into the demo store.
+// Set up the CSV files and move older demo vault rows into the demo-only file.
 export async function initializeDatabase() {
 	await mkdir(dataDirectory, { recursive: true })
 	await withStoreLock(async () => {

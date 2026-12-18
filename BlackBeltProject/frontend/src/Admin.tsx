@@ -1,10 +1,10 @@
-// Server-protected administration interface for reviewing and managing registered accounts.
+// This page lets an admin review accounts and manage them behind a server-protected login.
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { apiRequest } from './api'
 import './App.css'
 
-// Shape of the non-sensitive vault metadata returned for an account in admin listings.
+// Describe the vault details an account summary is allowed to show.
 type AdminEntry = {
 	id: number
 	name: string
@@ -17,7 +17,7 @@ type AdminEntry = {
 	lastEditedAt: number | null
 }
 
-// Shape of each account and its associated vault metadata in the admin view.
+// Describe an account and the vault entries attached to it.
 type AdminAccount = {
 	id: string
 	username: string
@@ -25,10 +25,10 @@ type AdminAccount = {
 	entries: AdminEntry[]
 }
 
-// Response shape for loading all registered account summaries.
+// Define the shape of the server response when admin accounts are loaded.
 type AccountResponse = { accounts: AdminAccount[] }
 
-// The admin page authenticates separately before exposing account-management operations.
+// Admins have a separate login before they can use account-management actions.
 function Admin() {
 	const [token, setToken] = useState('')
 	const [adminPassword, setAdminPassword] = useState('')
@@ -41,7 +41,7 @@ function Admin() {
 	const [isError, setIsError] = useState(false)
 	const [isSaving, setIsSaving] = useState(false)
 
-	// Refresh account summaries after create, edit, or delete operations.
+	// Reload account summaries after creating, editing, or deleting one.
 	async function loadAccounts(adminToken: string) {
 		const result = await apiRequest<AccountResponse>('/admin/accounts', {
 			headers: { Authorization: `Bearer ${adminToken}` },
@@ -49,7 +49,7 @@ function Admin() {
 		setAccounts(result.accounts)
 	}
 
-	// Authenticate the separate admin password and establish an admin-only token.
+	// Check the separate admin password and get a token for admin-only requests.
 	async function signIn(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		setMessage('')
@@ -66,7 +66,7 @@ function Admin() {
 		}
 	}
 
-	// Load accounts whenever an admin token becomes active and guard against stale updates.
+	// Load accounts after login and ignore old results if the admin page closes or locks.
 	useEffect(() => {
 		if (!token) return
 		let cancelled = false
@@ -84,7 +84,7 @@ function Admin() {
 		return () => { cancelled = true }
 	}, [token])
 
-	// Reset form state and prepare to create a new registered account.
+	// Clear the form and prepare it to create a brand-new account.
 	function beginAdd() {
 		setUsername('')
 		setPassphrase('')
@@ -93,7 +93,7 @@ function Admin() {
 		setMessage('')
 	}
 
-	// Revoke the admin server session, then clear local admin state.
+	// Tell the server to end the admin session, then clear local admin state.
 	async function lockAdmin() {
 		if (token) {
 			try {
@@ -112,7 +112,7 @@ function Admin() {
 		setMessage('')
 	}
 
-	// Populate the account editor from an existing account summary.
+	// Copy an existing account into the editor fields.
 	function beginEdit(account: AdminAccount) {
 		setUsername(account.username)
 		setPassphrase('')
@@ -121,7 +121,7 @@ function Admin() {
 		setMessage('')
 	}
 
-	// Create or update an account, refresh the list, and surface operation feedback.
+	// Create or update an account, reload the list, and show the result.
 	async function saveAccount(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		if (!token) return
@@ -147,7 +147,7 @@ function Admin() {
 		}
 	}
 
-	// Require confirmation before permanently deleting a user's account and vault.
+	// Ask twice by using the browser confirmation before deleting an account and vault.
 	async function deleteUserAccount(account: AdminAccount) {
 		if (!token || !window.confirm(`Permanently delete ${account.username} and all of its vault entries?`)) return
 		setMessage('')

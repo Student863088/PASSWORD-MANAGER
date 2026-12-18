@@ -1,17 +1,17 @@
-// Shared fetch wrapper for API requests, bearer authentication, and JSON error handling.
+// This file handles API calls so the rest of the app does not have to repeat fetch and token code.
 const TOKEN_KEY = 'northstar-api-token'
 
-// Store the authenticated API bearer token for subsequent browser requests.
+// Save the login token locally so the browser can prove who is signed in.
 export function setApiToken(token: string): void {
 	localStorage.setItem(TOKEN_KEY, token)
 }
 
-// Remove the stored API bearer token when signing out or clearing a session.
+// Remove the token when the user signs out or the account is cleared.
 export function clearApiToken(): void {
 	localStorage.removeItem(TOKEN_KEY)
 }
 
-// Send a JSON request to the backend and convert unsuccessful responses into typed errors.
+// Send a JSON request and turn a server error into an Error the UI can show to the user.
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 	const headers = new Headers(init.headers)
 	headers.set('Content-Type', 'application/json')
@@ -29,7 +29,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 	return result as T
 }
 
-// Check a password through Pwned Passwords without sending plaintext or the complete SHA-1 hash.
+// Check a password with Pwned Passwords using only part of its SHA-1 hash, not the real password.
 export async function checkPwnedPassword(password: string): Promise<{ pwned: boolean; count: number }> {
 	if (!password) return { pwned: false, count: 0 }
 	const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(password))

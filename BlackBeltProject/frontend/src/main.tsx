@@ -1,4 +1,4 @@
-// Application bootstrap that mounts React and chooses the signed-in vault or login screen.
+// This is the app's starting point: it mounts React and picks the vault or login screen.
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
@@ -8,7 +8,7 @@ import { getCurrentUser } from './user'
 
 const currentUser = getCurrentUser()
 
-// Mount StrictMode and route directly to the vault or login based on persisted session state.
+// StrictMode helps catch React mistakes; the saved user decides which page opens.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {currentUser ? <App username={currentUser.username} userId={currentUser.id} /> : <Login onUnlock={() => {

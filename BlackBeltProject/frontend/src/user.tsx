@@ -1,4 +1,4 @@
-// Browser storage and authentication helpers for the current user, profile picture, and demo session.
+// This file keeps track of the logged-in person and handles account details in the browser.
 import { apiRequest, clearApiToken, setApiToken } from './api'
 
 const CURRENT_USER_KEY = 'northstar-current-user'
@@ -14,22 +14,22 @@ type AuthResponse = {
 	token: string
 }
 
-// Normalize account names consistently for storage keys and profile-picture lookup.
+// Make account names consistent before using them as keys or for profile pictures.
 function normalizeUsername(username: string): string {
 	return username.trim().normalize('NFKC').toLowerCase()
 }
 
-// Build a browser-storage key scoped to a normalized username.
+// Each username gets its own browser-storage key for its profile picture.
 function profilePictureKey(username: string): string {
 	return `northstar-profile-picture:${encodeURIComponent(normalizeUsername(username))}`
 }
 
-// Retrieve the locally saved profile picture for the named account.
+// Load this account's profile picture from local browser storage.
 export function getProfilePicture(username: string): string | null {
 	return localStorage.getItem(profilePictureKey(username))
 }
 
-// Save or remove a username-scoped profile picture in browser storage.
+// Save or remove a profile picture for this username.
 export function saveProfilePicture(username: string, image: string | null): void {
 	const key = profilePictureKey(username)
 	if (image) {
@@ -43,12 +43,12 @@ export function removeProfilePicture(username: string): void {
 	localStorage.removeItem(profilePictureKey(username))
 }
 
-// Persist a minimal copy of the authenticated user for page reload restoration.
+// Keep a small copy of the signed-in user so a page reload can reopen the vault.
 function saveCurrentUser(user: User): void {
 	localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user))
 }
 
-// Complete registration or login and persist the returned session locally.
+// Finish sign-up or login and save the token plus user details locally.
 async function finishAuthentication(path: '/register' | '/login', username: string, passphrase: string): Promise<User> {
 	const response = await apiRequest<AuthResponse>(path, {
 		method: 'POST',
@@ -59,12 +59,12 @@ async function finishAuthentication(path: '/register' | '/login', username: stri
 	return response.user
 }
 
-// Register a new account and establish its browser session.
+// Create a new account and sign that user in.
 export function createAccount(username: string, passphrase: string): Promise<User> {
 	return finishAuthentication('/register', username, passphrase)
 }
 
-// Verify credentials while converting only the known login failure into a null result.
+// Try to log in; if the credentials are wrong, return null instead of a technical error.
 export async function verifyAccount(username: string, passphrase: string): Promise<User | null> {
 	try {
 		return await finishAuthentication('/login', username, passphrase)
@@ -74,7 +74,7 @@ export async function verifyAccount(username: string, passphrase: string): Promi
 	}
 }
 
-// Update account details and migrate a local profile picture if the username changes.
+// Change account details and move the profile picture if the username changes.
 export async function updateAccount(
 	username: string,
 	currentPassphrase: string,
@@ -100,7 +100,7 @@ export async function updateAccount(
 	return response.user
 }
 
-// Permanently delete the account through the API and clear its local browser identity.
+// Delete the account on the server and remove its local profile and login state.
 export async function deleteAccount(passphrase: string, username: string): Promise<void> {
 	await apiRequest<{ deleted: boolean }>('/account', {
 		method: 'DELETE',
@@ -110,7 +110,7 @@ export async function deleteAccount(passphrase: string, username: string): Promi
 	clearCurrentUser()
 }
 
-// Restore the active user from browser storage only when its persisted shape is valid.
+// Reload the saved user only if the browser data has the shape we expect.
 export function getCurrentUser(): User | null {
 	const stored = localStorage.getItem(CURRENT_USER_KEY)
 	if (!stored) return null
@@ -131,13 +131,13 @@ export function getCurrentUser(): User | null {
 	}
 }
 
-// Clear both persisted identity and API authentication state.
+// Clear the saved user and API token when someone signs out.
 export function clearCurrentUser(): void {
 	localStorage.removeItem(CURRENT_USER_KEY)
 	clearApiToken()
 }
 
-// Create a demo-server session and persist it like a regular browser session.
+// Start the demo account and save it just like a normal login session.
 export async function startDemoSession(): Promise<User> {
 	const response = await apiRequest<AuthResponse>('/demo', { method: 'POST' })
 	setApiToken(response.token)

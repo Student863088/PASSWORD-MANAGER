@@ -1,4 +1,4 @@
-// Vite configuration for React fast refresh and local API proxying.
+// Vite setup for React hot reload and sending /api requests to the backend.
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 

@@ -1,4 +1,4 @@
-// HTTP server, authentication endpoints, vault APIs, admin operations, and static-file hosting.
+// This file runs the HTTP server and handles login, vault, admin, and static-page requests.
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createReadStream } from 'node:fs'
@@ -10,7 +10,7 @@ import { checkDatabase, initializeDatabase, readRows, withStoreLock, writeRows }
 
 const scrypt = promisify(scryptCallback)
 const backendDirectory = fileURLToPath(new URL('.', import.meta.url))
-// Logical storage names and server configuration shared throughout the API.
+// Store names and server settings used throughout this file.
 const usersFile = 'users'
 const vaultFile = 'vault'
 const demoUsersFile = 'demoUsers'
@@ -19,7 +19,7 @@ const port = Number(process.env.PORT ?? 3001)
 const adminPassword = process.env.Admin_Pass
 const sessions = new Map()
 const adminSessions = new Set()
-// Cache Pwned Passwords range responses briefly to reduce repeated external API requests.
+// Briefly cache breach-range answers so repeated checks do not call the outside service as much.
 const pwnedRangeCache = new Map()
 const PWNED_RANGE_CACHE_LIMIT = 500
 const PWNED_RANGE_CACHE_MAX_AGE_MS = 15 * 60 * 1000
@@ -39,28 +39,28 @@ const mimeTypes = {
 	'.svg': 'image/svg+xml',
 }
 
-// Normalize usernames for consistent validation, uniqueness, and lookup behavior.
+// Clean usernames the same way every time so validation and lookups stay consistent.
 function normalizedUsername(value) {
 	return value.trim().normalize('NFKC').toLowerCase()
 }
 
-// Return only non-secret account fields to browser and admin API clients.
+// Send back account details without exposing password hashes or salts.
 function publicUser(row) {
 	return { id: row.id, username: row.username, createdAt: Number(row.createdAt) }
 }
 
-// Derive a password hash with scrypt using the account's unique salt.
+// Hash a passphrase with scrypt and this account's unique salt.
 async function hashPassphrase(passphrase, salt) {
 	return (await scrypt(passphrase, salt, 64)).toString('hex')
 }
 
-// Send a JSON response with a consistent content type and status.
+// Send a JSON answer with one consistent format.
 function send(response, status, payload) {
 	response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
 	response.end(JSON.stringify(payload))
 }
 
-// Read and validate a bounded JSON request body, reporting malformed input clearly.
+// Read JSON from the browser, set a size limit, and explain malformed input clearly.
 async function readJson(request) {
 	let body = ''
 	for await (const chunk of request) {
@@ -87,7 +87,7 @@ async function readJson(request) {
 	return parsed
 }
 
-// Resolve a bearer token to the currently authenticated user identity.
+// Look at the bearer token and find out which signed-in user owns the request.
 function authorizedUser(request, response) {
 	const authorization = request.headers.authorization
 	const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : ''
@@ -99,7 +99,7 @@ function authorizedUser(request, response) {
 	return userId
 }
 
-// Verify that a request belongs to an active in-memory admin session.
+// Check whether this request has an active in-memory admin token.
 function authorizedAdmin(request, response) {
 	const authorization = request.headers.authorization
 	const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : ''
@@ -110,14 +110,14 @@ function authorizedAdmin(request, response) {
 	return true
 }
 
-// Compare passwords in a length-checked, timing-safe operation.
+// Compare secrets in a timing-safe way so password length is not used as a shortcut.
 function passwordsMatch(actual, expected) {
 	const actualBuffer = Buffer.from(actual)
 	const expectedBuffer = Buffer.from(expected)
 	return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer)
 }
 
-// Query Pwned Passwords using the five-character hash prefix; only the suffix is compared locally in this route.
+// Ask Pwned Passwords for the hash range, then compare the suffix locally.
 async function checkPwnedHashPrefix(prefix, suffix) {
 	if (!/^[A-F0-9]{5}$/.test(prefix) || !/^[A-F0-9]{35}$/.test(suffix)) {
 		const error = new Error('A valid SHA-1 hash prefix and suffix are required.')
@@ -161,12 +161,12 @@ async function checkPwnedHashPrefix(prefix, suffix) {
 	return { pwned: count > 0, count }
 }
 
-// Restrict usernames to the supported character set and length.
+// Allow only letters, digits, dots, underscores, and hyphens in usernames.
 function isValidUsername(username) {
 	return /^[a-z0-9._-]{3,32}$/.test(username)
 }
 
-// Enforce vault limits and normalize incoming entry fields before persistence.
+// Limit vault size and clean incoming item values before saving them.
 function cleanVaultItems(items) {
 	if (!Array.isArray(items) || items.length > 5000) {
 		const error = new Error('Vault data must be a list of up to 5,000 entries.')
@@ -194,7 +194,7 @@ function cleanVaultItems(items) {
 	})
 }
 
-// Serve built frontend assets while blocking path traversal and supporting SPA fallback.
+// Serve the built frontend and block paths that try to leave the dist folder.
 async function serveStatic(request, response, requestPath) {
 	const distDirectory = resolve(backendDirectory, '..', 'frontend', 'dist')
 	const requestedPath = requestPath === '/' ? 'index.html' : decodeURIComponent(requestPath.slice(1))
@@ -207,7 +207,7 @@ async function serveStatic(request, response, requestPath) {
 
 	try {
 		if (!(await stat(file)).isFile()) throw Object.assign(new Error('Not found'), { code: 'ENOENT' })
-	// Central error handling logs failures and returns a safe JSON response.
+	// Log an unexpected file error while sending a safe response to the browser.
 	} catch (error) {
 		if (error.code !== 'ENOENT') throw error
 		if (extname(requestedPath)) {
@@ -227,14 +227,14 @@ const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
 		const path = url.pathname
 
-		// Health checks confirm that all storage files are reachable.
+		// The health route checks that all storage files are reachable.
 		if (request.method === 'GET' && path === '/api/health') {
 			await checkDatabase()
 			send(response, 200, { ok: true })
 			return
 		}
 
-		// Pwned Passwords lookup accepts only SHA-1 halves, keeping plaintext passwords in the browser.
+		// The breach route accepts only SHA-1 halves, so real passwords stay in the browser.
 		if (request.method === 'POST' && path === '/api/pwned-password') {
 			const body = await readJson(request)
 			const result = await checkPwnedHashPrefix(
@@ -245,7 +245,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Admin login requires a server-configured password and creates a bearer session.
+		// Admin login needs the password set on the server and returns an admin token.
 		if (request.method === 'POST' && path === '/api/admin/login') {
 			if (!adminPassword) {
 				send(response, 503, { error: 'Admin access is disabled. Set Admin_Pass on the server.' })
@@ -262,7 +262,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Account-management routes are isolated behind the separate admin session guard.
+		// These account routes are available only after the separate admin login succeeds.
 		if (path === '/api/admin/session' || path === '/api/admin/accounts' || path.startsWith('/api/admin/accounts/')) {
 			if (!authorizedAdmin(request, response)) return
 
@@ -390,7 +390,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Public registration and login endpoints create or authenticate a normal user session.
+		// Registration and login are public routes that create or resume a normal session.
 		if (request.method === 'POST' && (path === '/api/register' || path === '/api/login')) {
 			const body = await readJson(request)
 			const username = normalizedUsername(String(body.username ?? ''))
@@ -440,7 +440,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Demo login creates a limited session backed by the dedicated demo account.
+		// Demo login makes a temporary session for the built-in demo account.
 		if (request.method === 'POST' && path === '/api/demo') {
 			const demoUsers = await readRows(demoUsersFile, demoUserHeaders)
 			if (!demoUsers.some((user) => user.id === 'demo')) {
@@ -453,7 +453,7 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Protected routes require a normal or demo bearer token for all vault operations.
+		// Vault routes require a normal or demo bearer token so users stay separated.
 		if (path.startsWith('/api/')) {
 			const userId = authorizedUser(request, response)
 			if (!userId) return
@@ -571,12 +571,12 @@ const server = createServer(async (request, response) => {
 			return
 		}
 
-		// Non-API GET requests fall through to the built React application and assets.
+		// Other GET requests serve the built React app or one of its static files.
 		if (request.method === 'GET') {
 			await serveStatic(request, response, path)
 			return
 		}
-		// Return a method error for unmatched API and non-GET fallback requests.
+		// If no route matched, return a method error instead of guessing what to serve.
 		send(response, 405, { error: 'Method not allowed.' })
 	} catch (error) {
 		console.error('Request failed:', error)
@@ -588,7 +588,7 @@ const server = createServer(async (request, response) => {
 	}
 })
 
-// Initialize storage before opening the HTTP listener so routes have valid backing files.
+// Set up storage first, then start listening so every route has valid CSV files.
 await initializeDatabase()
 server.listen(port, () => {
 	console.log(`Password Manager API listening on http://localhost:${port}`)
