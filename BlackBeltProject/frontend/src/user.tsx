@@ -1,5 +1,6 @@
 // This file keeps track of the logged-in person and handles account details in the browser.
 import { apiRequest, clearApiToken, setApiToken } from './api'
+import { clearActiveVaultKey, deriveVaultKey, setActiveVaultKey } from './vaultCrypto'
 
 const CURRENT_USER_KEY = 'northstar-current-user'
 
@@ -7,6 +8,7 @@ export type User = {
 	id: string
 	username: string
 	createdAt: number
+	vaultSalt: string
 }
 
 type AuthResponse = {
@@ -56,6 +58,8 @@ async function finishAuthentication(path: '/register' | '/login', username: stri
 	})
 	setApiToken(response.token)
 	saveCurrentUser(response.user)
+	const vaultKey = await deriveVaultKey(passphrase, response.user.vaultSalt)
+	setActiveVaultKey(vaultKey)
 	return response.user
 }
 
@@ -122,8 +126,9 @@ export function getCurrentUser(): User | null {
 			&& 'id' in user && typeof user.id === 'string'
 			&& 'username' in user && typeof user.username === 'string'
 			&& 'createdAt' in user && typeof user.createdAt === 'number'
+			&& 'vaultSalt' in user && typeof user.vaultSalt === 'string'
 		) {
-			return { id: user.id, username: user.username, createdAt: user.createdAt }
+			return { id: user.id, username: user.username, createdAt: user.createdAt, vaultSalt: user.vaultSalt }
 		}
 		return null
 	} catch {
@@ -135,6 +140,7 @@ export function getCurrentUser(): User | null {
 export function clearCurrentUser(): void {
 	localStorage.removeItem(CURRENT_USER_KEY)
 	clearApiToken()
+	clearActiveVaultKey()
 }
 
 // Start the demo account and save it just like a normal login session.
@@ -142,5 +148,7 @@ export async function startDemoSession(): Promise<User> {
 	const response = await apiRequest<AuthResponse>('/demo', { method: 'POST' })
 	setApiToken(response.token)
 	saveCurrentUser(response.user)
+	const vaultKey = await deriveVaultKey('demo', response.user.vaultSalt)
+	setActiveVaultKey(vaultKey)
 	return response.user
 }

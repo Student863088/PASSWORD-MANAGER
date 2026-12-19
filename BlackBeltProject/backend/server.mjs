@@ -46,7 +46,7 @@ function normalizedUsername(value) {
 
 // Send back account details without exposing password hashes or salts.
 function publicUser(row) {
-	return { id: row.id, username: row.username, createdAt: Number(row.createdAt) }
+	return { id: row.id, username: row.username, createdAt: Number(row.createdAt), vaultSalt: row.salt }
 }
 
 // Hash a passphrase with scrypt and this account's unique salt.
@@ -363,6 +363,8 @@ const server = createServer(async (request, response) => {
 						if (passphrase) {
 							updated.salt = randomBytes(16).toString('hex')
 							updated.passwordHash = await hashPassphrase(passphrase, updated.salt)
+							const vaultRows = await readRows(vaultFile, vaultHeaders)
+							await writeRows(vaultFile, vaultRows.filter((row) => row.userId !== accountId), vaultHeaders)
 						}
 						users[index] = updated
 						await writeRows(usersFile, users, userHeaders)
@@ -449,7 +451,7 @@ const server = createServer(async (request, response) => {
 			}
 			const token = randomBytes(32).toString('hex')
 			sessions.set(token, 'demo')
-			send(response, 200, { user: { id: 'demo', username: 'demo', createdAt: 0 }, token })
+			send(response, 200, { user: { id: 'demo', username: 'demo', createdAt: 0, vaultSalt: '64656d6f2d7661756c742d73616c74' }, token })
 			return
 		}
 

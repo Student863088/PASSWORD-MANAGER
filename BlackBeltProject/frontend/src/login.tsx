@@ -3,11 +3,12 @@ import type { FormEvent } from 'react'
 // Account work lives in user.tsx, so this file can focus on the form and screen.
 import { createAccount, startDemoSession, verifyAccount } from './user'
 import { checkPwnedPassword } from './api'
+import type { User } from './user'
 import './login.css'
 
 // The parent component gives us a function to run after login succeeds.
 type LoginProps = {
-	onUnlock: () => void
+	onUnlock: (user: User) => void
 }
 
 
@@ -29,6 +30,7 @@ function Login({ onUnlock }: LoginProps) {
 		event.preventDefault()
 		setError('')
 		try {
+			let unlockedUser: User
 			if (isSigningUp) {
 				setIsCheckingPassphrase(true)
 				try {
@@ -43,14 +45,18 @@ function Login({ onUnlock }: LoginProps) {
 				} finally {
 					setIsCheckingPassphrase(false)
 				}
-				await createAccount(username, passphrase)
-			} else if (!await verifyAccount(username, passphrase)) {
+				unlockedUser = await createAccount(username, passphrase)
+			} else {
+				const user = await verifyAccount(username, passphrase)
+				if (!user) {
 				// Verification failed, so keep the user on the login form and show a specific error.
 				setError('Username or passphrase is incorrect.')
 				return
+				}
+				unlockedUser = user
 			}
 			// Whether this was login or sign-up, a successful result unlocks the app.
-			onUnlock()
+			onUnlock(unlockedUser)
 		} catch (accountError) {
 			// Show the server's message, or a simple fallback if the error is unknown.
 			setError(accountError instanceof Error ? accountError.message : 'Unable to access your account.')
@@ -61,8 +67,8 @@ function Login({ onUnlock }: LoginProps) {
 	async function handleDemo() {
 		setError('')
 		try {
-			await startDemoSession()
-			onUnlock()
+			const user = await startDemoSession()
+			onUnlock(user)
 		} catch (demoError) {
 			// Show a useful demo error, or use a generic storage message.
 			setError(demoError instanceof Error ? demoError.message : 'Unable to open the demo vault.')

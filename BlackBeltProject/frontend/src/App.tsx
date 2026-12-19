@@ -7,9 +7,10 @@ import { clearCurrentUser, getProfilePicture } from './user'
 import { checkPwnedPassword } from './api'
 import Settings from './Settings.tsx'
 import Admin from './Admin.tsx'
+import { deriveVaultKey, getActiveVaultKey, setActiveVaultKey } from './vaultCrypto'
 import './App.css'
 
-type AppProps = { username: string; userId: string }
+type AppProps = { username: string; userId: string; vaultSalt: string }
 
 // Build a 20-character password with the browser's cryptographic random number generator.
 function generateRandomPassword(): string {
@@ -39,7 +40,7 @@ function daysAgo(timestamp: number | undefined): string {
 }
 
 // This component owns the vault items, page navigation, filters, and pop-up form.
-function App({ username, userId }: AppProps) {
+function App({ username, userId, vaultSalt }: AppProps) {
   const displayName = username.charAt(0).toUpperCase() + username.slice(1)
   // Set up the profile, vault, selected item, and UI state for this visit.
   const [profilePicture, setProfilePicture] = useState(() => getProfilePicture(username))
@@ -61,9 +62,26 @@ function App({ username, userId }: AppProps) {
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
   const [activePage, setActivePage] = useState<'vault' | 'settings' | 'admin'>('vault')
   const [draft, setDraft] = useState({ name: '', username: '', password: '', url: '', category: 'Personal', notes: '' })
+  const [vaultKey, setVaultKey] = useState<CryptoKey | null>(() => getActiveVaultKey())
+  const [unlockPassphrase, setUnlockPassphrase] = useState('')
+  const [unlockError, setUnlockError] = useState('')
+
+  async function unlockVault(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setUnlockError('')
+    try {
+      const key = await deriveVaultKey(unlockPassphrase, vaultSalt)
+      setActiveVaultKey(key)
+      setVaultKey(key)
+      setUnlockPassphrase('')
+    } catch (error) {
+      setUnlockError(error instanceof Error ? error.message : 'Unable to unlock the vault.')
+    }
+  }
 
   // Load the server vault once, and ignore a late response if the page closes.
   useEffect(() => {
+    if (!vaultKey) return
     let cancelled = false
     getUserPasswords().then((storedItems) => {
       if (cancelled) return
@@ -74,11 +92,11 @@ function App({ username, userId }: AppProps) {
       setStorageError(error instanceof Error ? error.message : 'Unable to load your vault.')
     })
     return () => { cancelled = true }
-  }, [])
+  }, [vaultKey])
 
   // Wait 200 ms after edits before saving, so quick changes do not spam the API.
   useEffect(() => {
-    if (!itemsLoaded) return
+    if (!itemsLoaded || !vaultKey) return
     let cancelled = false
     const timeout = window.setTimeout(() => {
       saveUserPasswords(items).then(() => {
@@ -91,7 +109,7 @@ function App({ username, userId }: AppProps) {
       cancelled = true
       window.clearTimeout(timeout)
     }
-  }, [items, itemsLoaded])
+  }, [items, itemsLoaded, vaultKey])
 
   // Clear the old breach message when the user picks a different vault item.
   useEffect(() => {
@@ -215,6 +233,45 @@ function App({ username, userId }: AppProps) {
   function signOut() {
     clearCurrentUser()
     window.location.reload()
+  }
+
+  useEffect(() => {
+    if (vaultKey || userId !== 'demo') return
+    deriveVaultKey('demo', vaultSalt).then((key) => {
+      setActiveVaultKey(key)
+      setVaultKey(key)
+    }).catch(() => {
+      setUnlockError('Unable to unlock the demo vault.')
+    })
+  }, [vaultKey, userId, vaultSalt])
+
+  if (!vaultKey) {
+    return (
+      <main className="login-page">
+        <section className="login-card">
+          <p className="login-eyebrow">YOUR PRIVATE SPACE</p>
+          <h1>Unlock your vault</h1>
+          <p className="login-copy">Enter your master passphrase to decrypt saved passwords.</p>
+          <form onSubmit={unlockVault}>
+            <label className="login-label" htmlFor="vault-passphrase">MASTER PASSPHRASE</label>
+            <div className="passphrase-input">
+              <input
+                id="vault-passphrase"
+                type="password"
+                value={unlockPassphrase}
+                onChange={(event) => setUnlockPassphrase(event.target.value)}
+                autoComplete="current-password"
+                required
+                autoFocus
+              />
+            </div>
+            {unlockError && <p className="login-error" role="alert">{unlockError}</p>}
+            <button className="unlock-button" type="submit">Unlock vault</button>
+          </form>
+          <button className="demo-button" type="button" onClick={signOut}>Sign out</button>
+        </section>
+      </main>
+    )
   }
 
   return (

@@ -4,6 +4,8 @@ import type { ChangeEvent } from 'react'
 import type { FormEvent } from 'react'
 import { deleteAccount, saveProfilePicture, updateAccount } from './user'
 import { checkPwnedPassword } from './api'
+import { getUserPasswords, saveUserPasswords } from './Database'
+import { deriveVaultKey, setActiveVaultKey } from './vaultCrypto'
 import './App.css'
 
 // These props connect the page to the active account and its profile picture.
@@ -120,10 +122,16 @@ function Settings({ username, isDemo, profilePicture, onProfilePictureChange }: 
 					// If the breach service is down, let the account change still proceed.
 				}
 			}
-			await updateAccount(username, currentPassphrase, {
+			const plaintextItems = newPassphrase ? await getUserPasswords() : null
+			const updatedUser = await updateAccount(username, currentPassphrase, {
 				username: newUsername,
 				passphrase: newPassphrase || undefined,
 			})
+			if (newPassphrase && plaintextItems) {
+				const newKey = await deriveVaultKey(newPassphrase, updatedUser.vaultSalt)
+				setActiveVaultKey(newKey)
+				await saveUserPasswords(plaintextItems)
+			}
 			window.location.reload()
 		} catch (error) {
 			setIsError(true)
